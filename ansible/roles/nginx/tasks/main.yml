@@ -1,3 +1,4 @@
+---
 - name: Install Nginx and Certbot packages
   ansible.builtin.apt:
     name:
