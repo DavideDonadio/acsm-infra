@@ -1,3 +1,4 @@
+---
 - name: Configure ACSM server
   hosts: acsm_servers
   become: true
@@ -5,3 +6,5 @@
   roles:
     - base
     - acsm
+    - nginx
+    - duckdns

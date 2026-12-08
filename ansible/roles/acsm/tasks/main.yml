@@ -1,3 +1,4 @@
+---
 - name: Ensure ACSM directory exists
   ansible.builtin.file:
     path: /opt/acsm

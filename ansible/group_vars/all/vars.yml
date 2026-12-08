@@ -1,0 +1,5 @@
+---
+acsm_domain: acsm-aws.duckdns.org
+acsm_port: 8772
+duckdns_subdomain: acsm-aws
+duckdns_token: "{{ vault_duckdns_token }}"
