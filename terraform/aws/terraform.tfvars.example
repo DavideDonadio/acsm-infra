@@ -1,0 +1,8 @@
+aws_profile      = "name_of_the_profile"
+ami_id           = "ami-xxxxxxxxxxxxxxxxx"
+vpc_id           = "vpc-xxxxxxxxxxxxxxxxx"
+subnet_id        = "subnet-xxxxxxxxxxxxxxxxx"
+key_name         = "key-name"
+root_volume_size = 20
+ssh_cidr_ipv4    = "YOUR_IPV4/32"
+ssh_cidr_ipv6    = "YOUR_IPV6/32"
