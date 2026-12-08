@@ -1,0 +1,8 @@
+- name: Configure ACSM UDP network buffer sysctl settings
+  ansible.builtin.copy:
+    src: 99-acsm-network.conf
+    dest: /etc/sysctl.d/99-acsm-network.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sysctl
