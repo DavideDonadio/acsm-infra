@@ -19,9 +19,9 @@ AWS EC2 — AC-SERVER (t4g.small / ARM64 / Ubuntu 24.04 LTS / eu-north-1)
   |     |
   |     |  HTTP 127.0.0.1:8772
   |     v
-  |-- ACSM (systemd service: acsm.service, running as ubuntu in /opt/acsm)
+  |-- ACSM (Docker container on ARM64, data volume /opt/acsm:/data)
   |-- sysctl: UDP socket buffer tuning (/etc/sysctl.d/99-acsm-network.conf)
-  +-- cron: DuckDNS IP update every 3 minutes (~/duckdns/duck.sh)
+  +-- cron: DuckDNS IP update every 3 minutes & weekly ACSM auto-update
 ```
 
 ### Key Design Decisions
@@ -51,9 +51,15 @@ acsm-infrastructure/
 │   ├── playbook.yml
 │   └── roles/
 │       ├── base/                        # Kernel UDP buffer sysctl tuning
-│       ├── acsm/                        # /opt/acsm directory & acsm.service systemd unit
+│       ├── docker/                      # Docker Engine & Compose v2 installation
+│       ├── acsm/                        # ACSM Docker Compose deployment & auto-updater
 │       ├── nginx/                       # Nginx + Certbot packages, reverse proxy template
 │       └── duckdns/                     # DuckDNS update script & cron job
+├── docker/
+│   └── acsm/
+│       └── Dockerfile                   # Multi-stage ARM64 ACSM image
+├── scripts/
+│   └── update-acsm.sh                   # Automated ACSM updater with backup & rollback
 ├── terraform/
 │   └── aws/
 │       ├── main.tf                      # EC2 instance, Security Group, SG rules
@@ -69,20 +75,23 @@ acsm-infrastructure/
 ## Prerequisites
 
 - **Terraform** `>= 1.10.0` (with AWS provider `~> 6.0`)
-- **AWS CLI** configured with an active session/profile (e.g., `aws login --profile acsm-lab`)
-- **Ansible** (`ansible-core`) and `ansible-lint`
-- SSH access to the target host as `ubuntu`
+- **AWS account & AWS CLI** configured with an active session/profile (e.g., `aws login --profile acsm-lab`), plus an existing VPC, subnet, and EC2 SSH key pair
+- **Ansible** (`ansible-core`) and `ansible-lint`, with SSH access to the target host as `ubuntu`
+- **DuckDNS account** with a configured subdomain and API token
+- **ACSM License (`ACSM.License`)** obtained from Emperor Servers
 
 ---
 
 ## Usage
 
-### 1. Terraform (AWS Infrastructure)
+Follow these steps in order when setting up from scratch:
+
+### Step 1: Provision AWS Infrastructure (Terraform)
 
 ```bash
 cd terraform/aws
 cp terraform.tfvars.example terraform.tfvars
-# Edit terraform.tfvars with your profile, VPC/subnet/AMI IDs, key name, and SSH CIDRs
+# Edit terraform.tfvars with your AWS profile, VPC/subnet/AMI IDs, key name, and SSH CIDRs
 
 terraform init
 terraform plan
@@ -90,34 +99,57 @@ terraform apply
 terraform output
 ```
 
-**Notes:**
 - `terraform.tfstate`, `.backup` files, `.terraform/`, and `terraform.tfvars` are excluded via `.gitignore`.
 - `aws_instance.ac_server` includes `ignore_changes = [associate_public_ip_address]` so `terraform plan` does not attempt replacement when the instance is stopped and AWS temporarily releases its ephemeral public IP.
 
-### 2. Ansible (Server Configuration)
+### Step 2: Prepare Ansible Variables & ACSM License
 
-Verify connectivity:
+1. Update `ansible/inventory/hosts.yml` and `ansible/group_vars/all/vars.yml` with your DuckDNS domain and subdomain.
+2. Replace `ansible/group_vars/all/vault.yml` with your own encrypted Vault file containing `vault_duckdns_token`:
+
+   ```bash
+   cd ansible
+   rm -f group_vars/all/vault.yml
+   ansible-vault create group_vars/all/vault.yml
+   # Add: vault_duckdns_token: "your-duckdns-token"
+   ```
+
+   *(To edit an existing Vault file later, run `ansible-vault edit group_vars/all/vault.yml`.)*
+3. Copy your `ACSM.License` to `/opt/acsm/ACSM.License` on the EC2 instance (owned by `ubuntu:ubuntu`).
+
+### Step 3: Configure & Deploy the Server (Ansible)
+
+Verify SSH and Python connectivity:
+
 ```bash
-cd ansible
 ansible all -m ping
 ```
 
-Dry-run with diff output:
+Preview changes without modifying the server:
+
 ```bash
 ansible-playbook playbook.yml --ask-vault-pass --check --diff
 ```
 
-Apply configuration:
+Apply configuration (installs Docker, builds & starts the ACSM container, configures `sysctl`, Nginx, and DuckDNS):
+
 ```bash
 ansible-playbook playbook.yml --ask-vault-pass
 ```
 
-Edit encrypted secrets (`vault_duckdns_token`):
-```bash
-ansible-vault edit group_vars/all/vault.yml
-```
+### Updates & Persistence
 
-**Note:** Proprietary/licensed ACSM files (`/opt/acsm/server-manager`, `config.yml`, `ACSM.License`) and Let's Encrypt certificates are kept on the server and never stored in Git.
+- **Data persistence:** `config.yml`, `ACSM.License`, `server_manager.db`, and `assetto/` live on the host in `/opt/acsm` (mounted into the container at `/data`), and Let's Encrypt certificates stay on the server—none of these are stored in Git.
+- **Automatic updates:** A weekly cron job (Sundays at 04:00 UTC) runs `/opt/acsm-docker/update-acsm.sh`, which probes Emperor Servers' download endpoint for the next release (`patch+1`, `minor+1`, `major+1`), backs up `/opt/acsm` to `/opt/acsm-backups/` (retaining the latest 3), rebuilds the container, and automatically rolls back if the healthcheck fails.
+- **Manual updates:** Run the updater anytime over SSH:
+
+  ```bash
+  # Check for the next release automatically
+  /opt/acsm-docker/update-acsm.sh
+
+  # Or pin a specific version
+  /opt/acsm-docker/update-acsm.sh 2.5.1
+  ```
 
 ---
 
@@ -131,4 +163,4 @@ ansible-vault edit group_vars/all/vault.yml
 ## Planned Improvements
 
 - Monitoring and dashboards with Prometheus (`node_exporter`) and Grafana
-- Containerization of ACSM on ARM64 with support for automatic updates
+- Certbot automated renewal verification (`certbot renew --dry-run`)
