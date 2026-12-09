@@ -1,0 +1,13 @@
+services:
+  acsm:
+    build:
+      context: .
+      args:
+        ACSM_VERSION: "${ACSM_VERSION:-{{ acsm_version }}}"
+    image: "acsm:${ACSM_VERSION:-{{ acsm_version }}}"
+    container_name: acsm
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:{{ acsm_port }}:8772"
+    volumes:
+      - /opt/acsm:/data

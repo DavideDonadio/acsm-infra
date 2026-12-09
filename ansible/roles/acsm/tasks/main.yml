@@ -1,5 +1,5 @@
 ---
-- name: Ensure ACSM directory exists
+- name: Ensure ACSM data directory exists
   ansible.builtin.file:
     path: /opt/acsm
     state: directory
@@ -7,19 +7,71 @@
     group: ubuntu
     mode: "0755"
 
-- name: Install ACSM systemd service unit
-  ansible.builtin.copy:
-    src: acsm.service
-    dest: /etc/systemd/system/acsm.service
-    owner: root
-    group: root
-    mode: "0644"
-  notify:
-    - Reload systemd
-    - Restart acsm
+- name: Ensure ACSM Docker and backup directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: ubuntu
+    group: ubuntu
+    mode: "0755"
+  loop:
+    - /opt/acsm-docker
+    - /opt/acsm-backups
 
-- name: Ensure ACSM service is enabled and running
-  ansible.builtin.systemd_service:
-    name: acsm
-    enabled: true
-    state: started
+- name: Initialize ACSM .env file if missing
+  ansible.builtin.copy:
+    content: "ACSM_VERSION={{ acsm_version }}\n"
+    dest: /opt/acsm-docker/.env
+    owner: ubuntu
+    group: ubuntu
+    mode: "0644"
+    force: false
+
+- name: Copy ACSM Dockerfile
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../docker/acsm/Dockerfile"
+    dest: /opt/acsm-docker/Dockerfile
+    owner: ubuntu
+    group: ubuntu
+    mode: "0644"
+  register: acsm_dockerfile
+
+- name: Render ACSM docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: /opt/acsm-docker/docker-compose.yml
+    owner: ubuntu
+    group: ubuntu
+    mode: "0644"
+  register: acsm_compose
+
+- name: Install ACSM auto-update script
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/update-acsm.sh"
+    dest: /opt/acsm-docker/update-acsm.sh
+    owner: ubuntu
+    group: ubuntu
+    mode: "0755"
+
+- name: Ensure weekly ACSM auto-update cron job exists
+  ansible.builtin.cron:
+    name: ACSM auto-update
+    user: ubuntu
+    minute: "0"
+    hour: "4"
+    weekday: "0"
+    job: "/opt/acsm-docker/update-acsm.sh >> /opt/acsm-docker/update.log 2>&1"
+
+- name: Check if ACSM container is running
+  ansible.builtin.command:
+    cmd: docker inspect -f "{{ '{{' }}.State.Running{{ '}}' }}" acsm
+  register: acsm_container_state
+  changed_when: false
+  failed_when: false
+
+- name: Build and start ACSM container
+  ansible.builtin.command:
+    cmd: docker compose up -d --build
+    chdir: /opt/acsm-docker
+  when: acsm_dockerfile.changed or acsm_compose.changed or (acsm_container_state.stdout | trim) != "true"
+  changed_when: true
