@@ -1,9 +1,0 @@
----
-- name: Reload systemd
-  ansible.builtin.systemd_service:
-    daemon_reload: true
-
-- name: Restart acsm
-  ansible.builtin.systemd_service:
-    name: acsm
-    state: restarted
